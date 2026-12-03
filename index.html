@@ -129,14 +129,14 @@
   <div class="vista" id="vistaAjustes">
     <div class="ajustes-bloque">
       <h2>Aplicación</h2>
-      <p id="textoVersion">Versión <span id="versionApp">v5</span>. Si después de una actualización sigues viendo la versión vieja, toca el botón para forzar la actualización.</p>
+      <p id="textoVersion">Versión <span id="versionApp">v6</span>. Si después de una actualización sigues viendo la versión vieja, toca el botón para forzar la actualización.</p>
       <button class="btn-grande" id="btnActualizarApp">Actualizar aplicación</button>
     </div>
     <div class="ajustes-bloque">
       <h2>Agregar música del teléfono</h2>
-      <p>Toca el botón principal para ver <b>todos los audios de tu teléfono</b> sin importar la carpeta. Mantén presionada una canción para seleccionar varias o usa el menú (⋮) → <b>Seleccionar todo</b>.</p>
-      <button class="btn-grande" id="btnArchivos">Seleccionar música de todo el teléfono</button>
-      <div style="text-align:center;margin-top:10px;"><button class="btn-texto" id="btnCarpeta">o importar una carpeta específica (Music, Download...)</button></div>
+      <p>Abre el explorador de archivos completo de Android para navegar por <b>todo el almacenamiento interno o SD</b>. Mantén presionado un archivo para marcar varios o toca el menú (⋮) → <b>Seleccionar todo</b>.</p>
+      <button class="btn-grande" id="btnArchivos">Explorar todo el almacenamiento</button>
+      <div style="text-align:center;margin-top:10px;"><button class="btn-texto" id="btnCarpeta">o importar una carpeta completa (Music, Download...)</button></div>
       <button class="btn-grande" id="btnEscanear" style="display:none;margin-top:10px;">Escanear toda la música del teléfono</button>
       <div id="estadoImportar"></div>
     </div>
@@ -151,8 +151,9 @@
     </div>
   </div>
 
-  <input type="file" id="inputCarpeta" webkitdirectory multiple accept="audio/*" style="display:none;">
-  <input type="file" id="inputArchivos" multiple accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.opus,.aac" style="display:none;">
+  <!-- Sin filtro audio/* en inputArchivos para evitar que Android bloquee el explorador de almacenamiento -->
+  <input type="file" id="inputArchivos" multiple style="display:none;">
+  <input type="file" id="inputCarpeta" webkitdirectory multiple style="display:none;">
 
   <div id="modalFondo"><div id="modal">
     <h3 id="modalTitulo">Agregar a playlist</h3>
@@ -162,8 +163,8 @@
 
   <audio id="audio" preload="metadata"></audio>
 <script>
-const VERSION_APP = "v5";
-const EXT_AUDIO = ["mp3","m4a","wav","ogg","oga","flac","opus","aac","aiff","wma"];
+const VERSION_APP = "v6";
+const EXT_AUDIO = ["mp3","m4a","wav","ogg","oga","flac","opus","aac","aiff","wma","webm","3gp"];
 const $ = s => document.querySelector(s);
 
 // ---------- Estado ----------
@@ -176,7 +177,7 @@ let playlistAbiertaId = null;
 let audioURLActual = null;
 const audio = document.getElementById('audio');
 
-// ---------- IndexedDB (con respaldo en memoria si no existe) ----------
+// ---------- IndexedDB ----------
 let db = null;
 const tieneIDB = typeof window.indexedDB !== 'undefined';
 function abrirDB() {
@@ -246,6 +247,29 @@ async function calcularHash(blob) {
 }
 function ordenarCanciones() { canciones.sort((a, b) => a.titulo.localeCompare(b.titulo, 'es')); }
 
+// ---------- Selector de almacenamiento sin restricciones ----------
+async function abrirExploradorCompleto() {
+  if (window.showOpenFilePicker) {
+    try {
+      const handles = await window.showOpenFilePicker({
+        multiple: true,
+        excludeAcceptAllOption: false
+      });
+      const files = [];
+      for (const h of handles) {
+        try { files.push(await h.getFile()); } catch (e) {}
+      }
+      if (files.length) {
+        await importarArchivos(files);
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  $('#inputArchivos').click();
+}
+
 // ---------- Duración e importación ----------
 function cargarDuracion(blob) {
   return new Promise(res => {
@@ -262,8 +286,14 @@ function cargarDuracion(blob) {
   });
 }
 async function importarArchivos(fileList) {
-  const archivos = Array.from(fileList || []).filter(f => esAudio(f.name) || (f.type && f.type.startsWith('audio/')));
-  if (!archivos.length) { $('#estadoImportar').textContent = 'No se encontraron archivos de audio.'; return; }
+  const todos = Array.from(fileList || []);
+  const archivos = todos.filter(f => esAudio(f.name) || (f.type && f.type.startsWith('audio/')));
+  if (!archivos.length) {
+    $('#estadoImportar').textContent = todos.length
+      ? 'Ninguno de los ' + todos.length + ' archivo(s) elegidos es un formato de audio compatible.'
+      : 'No se seleccionaron archivos.';
+    return;
+  }
   let agregadas = 0, repetidas = 0;
   const ahora = Date.now();
   for (let i = 0; i < archivos.length; i++) {
@@ -490,7 +520,7 @@ function renderListaCanciones() {
   const cont = $('#listaCanciones');
   cont.innerHTML = '';
   if (!canciones.length) {
-    cont.innerHTML = '<div class="vacio"><b>Aún no hay canciones.</b><br>Ve a Ajustes → Seleccionar música de todo el teléfono para agregar tu música.</div>';
+    cont.innerHTML = '<div class="vacio"><b>Aún no hay canciones.</b><br>Ve a Ajustes → Explorar todo el almacenamiento para agregar tu música.</div>';
     return;
   }
   if (!lista.length) { cont.innerHTML = '<div class="vacio">Nada coincide con esa búsqueda.</div>'; return; }
@@ -695,7 +725,7 @@ $('#btnVolverSmart').addEventListener('click', () => { vistaSmart = null; render
 $('#modalCerrar').addEventListener('click', cerrarModal);
 $('#modalFondo').addEventListener('click', e => { if (e.target === e.currentTarget) cerrarModal(); });
 $('#btnEscanear').addEventListener('click', escanearMusicaNativa);
-$('#btnArchivos').addEventListener('click', () => $('#inputArchivos').click());
+$('#btnArchivos').addEventListener('click', abrirExploradorCompleto);
 $('#btnCarpeta').addEventListener('click', () => $('#inputCarpeta').click());
 $('#inputArchivos').addEventListener('change', e => { importarArchivos(e.target.files); e.target.value = ''; });
 $('#inputCarpeta').addEventListener('change', e => { importarArchivos(e.target.files); e.target.value = ''; });
@@ -766,7 +796,7 @@ window.Reproductor = {
   get canciones() { return canciones; },
   get playlists() { return playlists; },
   get cancionActualId() { return cancionActualId; },
-  reproducir, togglePlay, siguiente, anterior, renderTodo, importarArchivos, mostrarVista, actualizarApp, calcularHash, escanearMusicaNativa, prepararAudio
+  reproducir, togglePlay, siguiente, anterior, renderTodo, importarArchivos, mostrarVista, actualizarApp, calcularHash, escanearMusicaNativa, prepararAudio, abrirExploradorCompleto
 };
 init();
 if ('serviceWorker' in navigator && !window.Capacitor) {
