@@ -135,6 +135,7 @@
     <div class="ajustes-bloque">
       <h2>Carpeta de música</h2>
       <p>Elige la carpeta donde tienes tu música. La app guarda las canciones en el teléfono para que suenen sin volver a elegir la carpeta.</p>
+      <p style="background:var(--panel2);border-radius:8px;padding:10px 12px;">Android no permite elegir la carpeta raíz del teléfono (ahí sale "No se puede usar esta carpeta"). Elige la carpeta donde está tu música, por ejemplo Music o Download. Puedes agregar varias carpetas, una por una: la app las suma y no duplica canciones.</p>
       <button class="btn-grande" id="btnCarpeta">Gestionar la carpeta de almacenamiento</button>
       <div style="text-align:center;margin-top:8px;"><button class="btn-texto" id="btnArchivos">o agrega archivos sueltos</button></div>
       <div id="estadoImportar"></div>
@@ -161,7 +162,7 @@
 
   <audio id="audio" preload="metadata"></audio>
 <script>
-const VERSION_APP = "v2";
+const VERSION_APP = "v3";
 const EXT_AUDIO = ["mp3","m4a","wav","ogg","oga","flac","opus","aac","aiff","wma"];
 const $ = s => document.querySelector(s);
 

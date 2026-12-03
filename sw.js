@@ -1,4 +1,4 @@
-const CACHE = 'reproductor-musica-v2';
+const CACHE = 'reproductor-musica-v3';
 const ARCHIVOS = ['index.html', 'manifest.json'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
