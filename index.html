@@ -40,6 +40,8 @@
   .vacio { text-align: center; color: var(--muted); padding: 36px 16px; font-size: 15px; line-height: 1.6; }
   .vacio b { color: var(--texto); }
   .fila-crear { display: flex; gap: 8px; margin-bottom: 14px; }
+  .fila-smart { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+  .btn-smart { width: 100%; padding: 13px 12px; border-radius: 12px; border: 1px solid var(--borde); background: var(--panel); color: var(--texto); font-size: 15px; font-weight: 700; text-align: left; cursor: pointer; }
   #nombrePlaylist { flex: 1; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--borde); background: var(--panel); color: var(--texto); font-size: 15px; outline: none; min-width: 0; }
   .btn { padding: 11px 16px; border-radius: 10px; border: none; background: var(--acento); color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
   .btn.peligro { background: transparent; color: var(--rojo); border: 1px solid var(--rojo); }
@@ -102,6 +104,10 @@
   </div>
 
   <div class="vista" id="vistaPlaylist">
+    <div class="fila-smart">
+      <button class="btn-smart" id="btnRecientes">Añadidas recientemente ›</button>
+      <button class="btn-smart" id="btnMasEscuchadas">Música más escuchada ›</button>
+    </div>
     <div class="fila-crear">
       <input id="nombrePlaylist" type="text" placeholder="Nombre de la playlist" maxlength="40">
       <button class="btn" id="btnCrearPlaylist">Crear</button>
@@ -111,6 +117,12 @@
       <button class="btn-texto" id="btnVolverPlaylists">← Todas las playlists</button>
       <h2 id="tituloPlaylist" style="margin:8px 0 12px;font-size:18px;"></h2>
       <div id="listaPlaylistDetalle"></div>
+    </div>
+    <div id="vistaDetalleSmart" style="display:none;">
+      <button class="btn-texto" id="btnVolverSmart">← Playlists</button>
+      <h2 id="tituloSmart" style="margin:8px 0 4px;font-size:18px;"></h2>
+      <div id="subtituloSmart" style="color:var(--muted);font-size:13px;margin-bottom:12px;"></div>
+      <div id="listaSmart"></div>
     </div>
   </div>
 
@@ -134,7 +146,7 @@
     </div>
     <div class="ajustes-bloque">
       <h2>Acerca de</h2>
-      <p>Mi Música v1 — reproductor básico. Las canciones se guardan solo en este teléfono.</p>
+      <p>Mi Música — reproductor básico. Las canciones se guardan solo en este teléfono.</p>
     </div>
   </div>
 
@@ -149,7 +161,7 @@
 
   <audio id="audio" preload="metadata"></audio>
 <script>
-const VERSION_APP = "v1";
+const VERSION_APP = "v2";
 const EXT_AUDIO = ["mp3","m4a","wav","ogg","oga","flac","opus","aac","aiff","wma"];
 const $ = s => document.querySelector(s);
 
@@ -223,6 +235,17 @@ function parseNombreArchivo(nombre) {
 }
 function esAudio(nombre) { const ext = (nombre.split('.').pop() || '').toLowerCase(); return EXT_AUDIO.includes(ext); }
 function cancionPorId(id) { return canciones.find(c => c.id === id); }
+// Huella del contenido del archivo: la identidad de una canción es lo que suena,
+// no su nombre ni su carpeta. Si X mueve o renombra un archivo, el hash es el
+// mismo y no se duplica ni se marca como nuevo.
+async function calcularHash(blob) {
+  try {
+    if (!window.crypto || !crypto.subtle || !crypto.subtle.digest) return null;
+    const buf = await blob.arrayBuffer();
+    const h = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch (e) { return null; }
+}
 function ordenarCanciones() { canciones.sort((a, b) => a.titulo.localeCompare(b.titulo, 'es')); }
 
 // ---------- Duración e importación ----------
@@ -244,14 +267,29 @@ async function importarArchivos(fileList) {
   const archivos = Array.from(fileList || []).filter(f => esAudio(f.name));
   if (!archivos.length) { $('#estadoImportar').textContent = 'No se encontraron archivos de audio en esa carpeta.'; return; }
   let agregadas = 0, repetidas = 0;
+  const ahora = Date.now();
   for (let i = 0; i < archivos.length; i++) {
     const f = archivos[i];
     $('#estadoImportar').textContent = 'Agregando ' + (i + 1) + ' de ' + archivos.length + '...';
     const meta = parseNombreArchivo(f.name);
-    const yaExiste = canciones.some(x => x.titulo === meta.titulo && x.artista === meta.artista && x.tamano === f.size);
-    if (yaExiste) { repetidas++; continue; }
+    const ruta = f.webkitRelativePath || f.name;
+    const hash = await calcularHash(f);
+    let existente = null;
+    if (hash) existente = canciones.find(x => x.hash === hash);
+    if (!existente) existente = canciones.find(x => x.titulo === meta.titulo && x.artista === meta.artista && x.tamano === f.size);
+    if (existente) {
+      // Mismo archivo movido o renombrado: no es nuevo, solo se actualizan sus datos.
+      let cambio = false;
+      if (existente.titulo !== meta.titulo) { existente.titulo = meta.titulo; cambio = true; }
+      if (existente.artista !== meta.artista) { existente.artista = meta.artista; cambio = true; }
+      if (existente.ruta !== ruta) { existente.ruta = ruta; cambio = true; }
+      if (hash && !existente.hash) { existente.hash = hash; cambio = true; }
+      if (cambio) await dbGuardarCancion(existente);
+      repetidas++;
+      continue;
+    }
     const dur = await cargarDuracion(f);
-    const c = { id: nuevoId(), titulo: meta.titulo, artista: meta.artista, duracion: dur, blob: f, tamano: f.size };
+    const c = { id: nuevoId(), titulo: meta.titulo, artista: meta.artista, duracion: dur, blob: f, tamano: f.size, hash: hash, ruta: ruta, fechaAgregada: ahora + i, reproducciones: 0 };
     canciones.push(c);
     await dbGuardarCancion(c);
     agregadas++;
@@ -260,7 +298,7 @@ async function importarArchivos(fileList) {
   cola = canciones.map(c => c.id);
   renderTodo();
   guardarEstado();
-  $('#estadoImportar').textContent = 'Listo: ' + agregadas + ' canción(es) agregadas.' + (repetidas ? ' (' + repetidas + ' ya estaban.)' : '');
+  $('#estadoImportar').textContent = 'Listo: ' + agregadas + ' canción(es) nuevas.' + (repetidas ? ' (' + repetidas + ' ya estaban, se movieron o renombraron.)' : '');
 }
 
 // ---------- Reproductor ----------
@@ -269,6 +307,8 @@ function reproducir(id, contextoIds) {
   if (!c) return;
   if (contextoIds) { cola = contextoIds.slice(); indiceCola = cola.indexOf(id); }
   cancionActualId = id;
+  c.reproducciones = (c.reproducciones || 0) + 1;
+  dbGuardarCancion(c);
   if (audioURLActual) { try { URL.revokeObjectURL(audioURLActual); } catch (e) {} }
   try {
     audioURLActual = URL.createObjectURL(c.blob);
@@ -334,7 +374,7 @@ function cancionesFiltradas() {
   if (!q) return canciones;
   return canciones.filter(c => normalizar(c.titulo + ' ' + c.artista).includes(q));
 }
-function filaCancion(c, i, contextoIds, onQuitar) {
+function filaCancion(c, i, contextoIds, onQuitar, etiquetaDerecha) {
   const fila = document.createElement('div');
   const esActual = c.id === cancionActualId;
   fila.className = 'cancion' + (esActual ? ' sonando' : '');
@@ -355,7 +395,7 @@ function filaCancion(c, i, contextoIds, onQuitar) {
   info.appendChild(a);
   const dur = document.createElement('div');
   dur.className = 'dur';
-  dur.textContent = fmtTiempo(c.duracion);
+  dur.textContent = etiquetaDerecha || fmtTiempo(c.duracion);
   fila.appendChild(num);
   fila.appendChild(info);
   fila.appendChild(dur);
@@ -397,9 +437,19 @@ function guardarPlaylists() {
 function cargarPlaylists() {
   try { playlists = JSON.parse(localStorage.getItem('reproductor-playlists-v1') || '[]'); } catch (e) { playlists = []; }
 }
+let vistaSmart = null; // 'recientes' | 'escuchadas'
 function renderPlaylists() {
   const cont = $('#vistaListaPlaylists');
   const det = $('#vistaDetallePlaylist');
+  const smart = $('#vistaDetalleSmart');
+  if (vistaSmart) {
+    cont.style.display = 'none';
+    det.style.display = 'none';
+    smart.style.display = 'block';
+    renderSmart();
+    return;
+  }
+  smart.style.display = 'none';
   if (playlistAbiertaId) {
     const pl = playlists.find(p => p.id === playlistAbiertaId);
     if (!pl) { playlistAbiertaId = null; }
@@ -454,6 +504,38 @@ function renderPlaylists() {
     div.addEventListener('click', () => { playlistAbiertaId = pl.id; renderPlaylists(); });
     cont.appendChild(div);
   });
+}
+
+// ---------- Listas inteligentes ----------
+function renderSmart() {
+  const listaEl = $('#listaSmart');
+  let lista = [];
+  if (vistaSmart === 'recientes') {
+    $('#tituloSmart').textContent = 'Añadidas recientemente';
+    $('#subtituloSmart').textContent = 'De la más nueva a la más vieja.';
+    lista = canciones.slice().sort((a, b) => (b.fechaAgregada || 0) - (a.fechaAgregada || 0));
+  } else {
+    $('#tituloSmart').textContent = 'Música más escuchada';
+    $('#subtituloSmart').textContent = 'De la más escuchada a la menos.';
+    lista = canciones.filter(c => (c.reproducciones || 0) > 0).sort((a, b) => (b.reproducciones || 0) - (a.reproducciones || 0));
+  }
+  listaEl.innerHTML = '';
+  if (!lista.length) {
+    listaEl.innerHTML = vistaSmart === 'recientes'
+      ? '<div class="vacio">Aún no hay canciones.<br>Agrega música en Ajustes y aparecerá aquí.</div>'
+      : '<div class="vacio">Aún no hay canciones escuchadas.<br>Reproduce algo y aparecerá aquí.</div>';
+    return;
+  }
+  const ids = lista.map(x => x.id);
+  lista.forEach((c, i) => {
+    const etiqueta = vistaSmart === 'escuchadas' ? (c.reproducciones || 0) + '×' : null;
+    listaEl.appendChild(filaCancion(c, i, ids, null, etiqueta));
+  });
+}
+function abrirSmart(tipo) {
+  vistaSmart = tipo;
+  playlistAbiertaId = null;
+  renderPlaylists();
 }
 
 // ---------- Modal agregar a playlist ----------
@@ -540,6 +622,9 @@ $('#btnCrearPlaylist').addEventListener('click', () => {
 });
 $('#nombrePlaylist').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btnCrearPlaylist').click(); });
 $('#btnVolverPlaylists').addEventListener('click', () => { playlistAbiertaId = null; renderPlaylists(); });
+$('#btnRecientes').addEventListener('click', () => abrirSmart('recientes'));
+$('#btnMasEscuchadas').addEventListener('click', () => abrirSmart('escuchadas'));
+$('#btnVolverSmart').addEventListener('click', () => { vistaSmart = null; renderPlaylists(); });
 $('#modalCerrar').addEventListener('click', cerrarModal);
 $('#modalFondo').addEventListener('click', e => { if (e.target === e.currentTarget) cerrarModal(); });
 $('#btnCarpeta').addEventListener('click', () => $('#inputCarpeta').click());
@@ -586,6 +671,11 @@ async function init() {
   cargarPlaylists();
   db = await abrirDB();
   canciones = await dbCargarCanciones();
+  canciones.forEach(c => {
+    if (c.fechaAgregada == null) c.fechaAgregada = Date.now();
+    if (c.reproducciones == null) c.reproducciones = 0;
+    if (c.hash === undefined) c.hash = null;
+  });
   ordenarCanciones();
   let estado = null;
   try { estado = JSON.parse(localStorage.getItem('reproductor-estado-v1') || 'null'); } catch (e) {}
@@ -610,7 +700,7 @@ window.Reproductor = {
   get canciones() { return canciones; },
   get playlists() { return playlists; },
   get cancionActualId() { return cancionActualId; },
-  reproducir, togglePlay, siguiente, anterior, renderTodo, importarArchivos, mostrarVista, actualizarApp
+  reproducir, togglePlay, siguiente, anterior, renderTodo, importarArchivos, mostrarVista, actualizarApp, calcularHash
 };
 init();
 if ('serviceWorker' in navigator) {
