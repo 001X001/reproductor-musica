@@ -129,15 +129,15 @@
   <div class="vista" id="vistaAjustes">
     <div class="ajustes-bloque">
       <h2>Aplicación</h2>
-      <p>Versión <span id="versionApp">v1</span>. Si después de una actualización sigues viendo la versión vieja, toca el botón para forzar la actualización.</p>
+      <p id="textoVersion">Versión <span id="versionApp">v5</span>. Si después de una actualización sigues viendo la versión vieja, toca el botón para forzar la actualización.</p>
       <button class="btn-grande" id="btnActualizarApp">Actualizar aplicación</button>
     </div>
     <div class="ajustes-bloque">
-      <h2>Carpeta de música</h2>
-      <p>Elige la carpeta donde tienes tu música. La app guarda las canciones en el teléfono para que suenen sin volver a elegir la carpeta.</p>
-      <p style="background:var(--panel2);border-radius:8px;padding:10px 12px;">Android no permite elegir la carpeta raíz del teléfono (ahí sale "No se puede usar esta carpeta"). Elige la carpeta donde está tu música, por ejemplo Music o Download. Puedes agregar varias carpetas, una por una: la app las suma y no duplica canciones.</p>
-      <button class="btn-grande" id="btnCarpeta">Gestionar la carpeta de almacenamiento</button>
-      <div style="text-align:center;margin-top:8px;"><button class="btn-texto" id="btnArchivos">o agrega archivos sueltos</button></div>
+      <h2>Agregar música del teléfono</h2>
+      <p>Toca el botón principal para ver <b>todos los audios de tu teléfono</b> sin importar la carpeta. Mantén presionada una canción para seleccionar varias o usa el menú (⋮) → <b>Seleccionar todo</b>.</p>
+      <button class="btn-grande" id="btnArchivos">Seleccionar música de todo el teléfono</button>
+      <div style="text-align:center;margin-top:10px;"><button class="btn-texto" id="btnCarpeta">o importar una carpeta específica (Music, Download...)</button></div>
+      <button class="btn-grande" id="btnEscanear" style="display:none;margin-top:10px;">Escanear toda la música del teléfono</button>
       <div id="estadoImportar"></div>
     </div>
     <div class="ajustes-bloque">
@@ -152,7 +152,7 @@
   </div>
 
   <input type="file" id="inputCarpeta" webkitdirectory multiple accept="audio/*" style="display:none;">
-  <input type="file" id="inputArchivos" multiple accept="audio/*" style="display:none;">
+  <input type="file" id="inputArchivos" multiple accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.opus,.aac" style="display:none;">
 
   <div id="modalFondo"><div id="modal">
     <h3 id="modalTitulo">Agregar a playlist</h3>
@@ -162,7 +162,7 @@
 
   <audio id="audio" preload="metadata"></audio>
 <script>
-const VERSION_APP = "v3";
+const VERSION_APP = "v5";
 const EXT_AUDIO = ["mp3","m4a","wav","ogg","oga","flac","opus","aac","aiff","wma"];
 const $ = s => document.querySelector(s);
 
@@ -224,7 +224,7 @@ function dbBorrarTodo() {
 }
 
 // ---------- Utilidades ----------
-function normalizar(t) { return (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+function normalizar(t) { return (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); }
 function fmtTiempo(s) { if (!s || !isFinite(s)) return '0:00'; s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 function fmtTamano(b) { if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB'; if (b >= 1024) return Math.round(b / 1024) + ' KB'; return b + ' B'; }
 function nuevoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
@@ -236,9 +236,6 @@ function parseNombreArchivo(nombre) {
 }
 function esAudio(nombre) { const ext = (nombre.split('.').pop() || '').toLowerCase(); return EXT_AUDIO.includes(ext); }
 function cancionPorId(id) { return canciones.find(c => c.id === id); }
-// Huella del contenido del archivo: la identidad de una canción es lo que suena,
-// no su nombre ni su carpeta. Si X mueve o renombra un archivo, el hash es el
-// mismo y no se duplica ni se marca como nuevo.
 async function calcularHash(blob) {
   try {
     if (!window.crypto || !crypto.subtle || !crypto.subtle.digest) return null;
@@ -265,8 +262,8 @@ function cargarDuracion(blob) {
   });
 }
 async function importarArchivos(fileList) {
-  const archivos = Array.from(fileList || []).filter(f => esAudio(f.name));
-  if (!archivos.length) { $('#estadoImportar').textContent = 'No se encontraron archivos de audio en esa carpeta.'; return; }
+  const archivos = Array.from(fileList || []).filter(f => esAudio(f.name) || (f.type && f.type.startsWith('audio/')));
+  if (!archivos.length) { $('#estadoImportar').textContent = 'No se encontraron archivos de audio.'; return; }
   let agregadas = 0, repetidas = 0;
   const ahora = Date.now();
   for (let i = 0; i < archivos.length; i++) {
@@ -279,7 +276,6 @@ async function importarArchivos(fileList) {
     if (hash) existente = canciones.find(x => x.hash === hash);
     if (!existente) existente = canciones.find(x => x.titulo === meta.titulo && x.artista === meta.artista && x.tamano === f.size);
     if (existente) {
-      // Mismo archivo movido o renombrado: no es nuevo, solo se actualizan sus datos.
       let cambio = false;
       if (existente.titulo !== meta.titulo) { existente.titulo = meta.titulo; cambio = true; }
       if (existente.artista !== meta.artista) { existente.artista = meta.artista; cambio = true; }
@@ -299,7 +295,81 @@ async function importarArchivos(fileList) {
   cola = canciones.map(c => c.id);
   renderTodo();
   guardarEstado();
-  $('#estadoImportar').textContent = 'Listo: ' + agregadas + ' canción(es) nuevas.' + (repetidas ? ' (' + repetidas + ' ya estaban, se movieron o renombraron.)' : '');
+  $('#estadoImportar').textContent = 'Listo: ' + agregadas + ' canción(es) nuevas.' + (repetidas ? ' (' + repetidas + ' ya estaban.)' : '');
+}
+
+// ---------- Escaneo nativo (solo en la app instalada) ----------
+const esNativa = typeof window.Capacitor !== 'undefined';
+function aplicarModoNativo() {
+  if (!esNativa) return;
+  const btn = $('#btnActualizarApp');
+  if (btn) btn.style.display = 'none';
+  const tv = $('#textoVersion');
+  if (tv) tv.textContent = 'Versión ' + VERSION_APP + '. App instalada: las actualizaciones llegan con el APK nuevo.';
+  const be = $('#btnEscanear');
+  if (be) be.style.display = 'block';
+}
+async function escanearMusicaNativa() {
+  const estado = $('#estadoImportar');
+  if (!esNativa || !window.Capacitor.Plugins || !window.Capacitor.Plugins.MusicLibrary) {
+    estado.textContent = 'El escaneo solo está disponible en la app instalada.';
+    return;
+  }
+  estado.textContent = 'Escaneando toda la música del teléfono...';
+  let lista;
+  try {
+    const r = await window.Capacitor.Plugins.MusicLibrary.scan();
+    lista = r.canciones || r.songs || [];
+  } catch (e) {
+    estado.textContent = 'No se pudo escanear: ' + (e && e.message ? e.message : 'permiso denegado. Revisa el permiso de audio en Ajustes del teléfono.');
+    return;
+  }
+  if (!lista.length) { estado.textContent = 'No se encontró música en el teléfono.'; return; }
+  let nuevas = 0, yaEstaban = 0;
+  const ahora = Date.now();
+  for (let i = 0; i < lista.length; i++) {
+    const s = lista[i];
+    const mediaId = String(s.id);
+    const uri = s.uri || ('content://media/external/audio/media/' + mediaId);
+    const titulo = s.titulo || s.title || 'Sin título';
+    const artista = s.artista || s.artist || 'Sin artista';
+    const duracion = Number(s.duracionSeg || s.duration || 0) || 0;
+    const tamano = Number(s.tamano || s.size || 0) || 0;
+    let existente = canciones.find(x => x.mediaId === mediaId);
+    if (!existente) existente = canciones.find(x => !x.mediaId && x.titulo === titulo && x.artista === artista && x.tamano === tamano);
+    if (existente) {
+      let cambio = false;
+      if (existente.titulo !== titulo) { existente.titulo = titulo; cambio = true; }
+      if (existente.artista !== artista) { existente.artista = artista; cambio = true; }
+      if (existente.duracion !== duracion) { existente.duracion = duracion; cambio = true; }
+      if (existente.tamano !== tamano) { existente.tamano = tamano; cambio = true; }
+      if (existente.uri !== uri) { existente.uri = uri; cambio = true; }
+      if (existente.mediaId !== mediaId) { existente.mediaId = mediaId; cambio = true; }
+      if (existente.fuente !== 'nativa') { existente.fuente = 'nativa'; cambio = true; }
+      if (cambio) await dbGuardarCancion(existente);
+      yaEstaban++;
+      continue;
+    }
+    const c = { id: nuevoId(), titulo, artista, duracion, tamano, mediaId, uri, fuente: 'nativa', hash: null, ruta: null, blob: null, fechaAgregada: ahora + i, reproducciones: 0 };
+    canciones.push(c);
+    await dbGuardarCancion(c);
+    nuevas++;
+  }
+  ordenarCanciones();
+  cola = canciones.map(c => c.id);
+  renderTodo();
+  guardarEstado();
+  estado.textContent = 'Listo: ' + nuevas + ' nuevas, ' + yaEstaban + ' ya estaban.';
+}
+function prepararAudio(c) {
+  if (audioURLActual) { try { URL.revokeObjectURL(audioURLActual); } catch (e) {} audioURLActual = null; }
+  if (c.uri && esNativa && window.Capacitor.convertFileSrc) {
+    try { audio.src = window.Capacitor.convertFileSrc(c.uri); return true; } catch (e) {}
+  }
+  if (c.blob) {
+    try { audioURLActual = URL.createObjectURL(c.blob); audio.src = audioURLActual; return true; } catch (e) { return false; }
+  }
+  return false;
 }
 
 // ---------- Reproductor ----------
@@ -310,11 +380,7 @@ function reproducir(id, contextoIds) {
   cancionActualId = id;
   c.reproducciones = (c.reproducciones || 0) + 1;
   dbGuardarCancion(c);
-  if (audioURLActual) { try { URL.revokeObjectURL(audioURLActual); } catch (e) {} }
-  try {
-    audioURLActual = URL.createObjectURL(c.blob);
-    audio.src = audioURLActual;
-  } catch (e) { audioURLActual = null; }
+  prepararAudio(c);
   try { const p = audio.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
   actualizarReproductor();
   renderListaCanciones();
@@ -424,7 +490,7 @@ function renderListaCanciones() {
   const cont = $('#listaCanciones');
   cont.innerHTML = '';
   if (!canciones.length) {
-    cont.innerHTML = '<div class="vacio"><b>Aún no hay canciones.</b><br>Ve a Ajustes → Gestionar la carpeta de almacenamiento y elige tu carpeta de música.</div>';
+    cont.innerHTML = '<div class="vacio"><b>Aún no hay canciones.</b><br>Ve a Ajustes → Seleccionar música de todo el teléfono para agregar tu música.</div>';
     return;
   }
   if (!lista.length) { cont.innerHTML = '<div class="vacio">Nada coincide con esa búsqueda.</div>'; return; }
@@ -438,7 +504,7 @@ function guardarPlaylists() {
 function cargarPlaylists() {
   try { playlists = JSON.parse(localStorage.getItem('reproductor-playlists-v1') || '[]'); } catch (e) { playlists = []; }
 }
-let vistaSmart = null; // 'recientes' | 'escuchadas'
+let vistaSmart = null;
 function renderPlaylists() {
   const cont = $('#vistaListaPlaylists');
   const det = $('#vistaDetallePlaylist');
@@ -628,10 +694,11 @@ $('#btnMasEscuchadas').addEventListener('click', () => abrirSmart('escuchadas'))
 $('#btnVolverSmart').addEventListener('click', () => { vistaSmart = null; renderPlaylists(); });
 $('#modalCerrar').addEventListener('click', cerrarModal);
 $('#modalFondo').addEventListener('click', e => { if (e.target === e.currentTarget) cerrarModal(); });
-$('#btnCarpeta').addEventListener('click', () => $('#inputCarpeta').click());
+$('#btnEscanear').addEventListener('click', escanearMusicaNativa);
 $('#btnArchivos').addEventListener('click', () => $('#inputArchivos').click());
-$('#inputCarpeta').addEventListener('change', e => { importarArchivos(e.target.files); e.target.value = ''; });
+$('#btnCarpeta').addEventListener('click', () => $('#inputCarpeta').click());
 $('#inputArchivos').addEventListener('change', e => { importarArchivos(e.target.files); e.target.value = ''; });
+$('#inputCarpeta').addEventListener('change', e => { importarArchivos(e.target.files); e.target.value = ''; });
 $('#btnBorrarBiblioteca').addEventListener('click', async () => {
   if (!canciones.length) return;
   if (!confirm('¿Borrar toda la biblioteca? Se eliminan las canciones guardadas y las playlists.')) return;
@@ -669,6 +736,7 @@ $('#barraProgreso').addEventListener('click', e => {
 
 // ---------- Inicio ----------
 async function init() {
+  aplicarModoNativo();
   cargarPlaylists();
   db = await abrirDB();
   canciones = await dbCargarCanciones();
@@ -676,6 +744,7 @@ async function init() {
     if (c.fechaAgregada == null) c.fechaAgregada = Date.now();
     if (c.reproducciones == null) c.reproducciones = 0;
     if (c.hash === undefined) c.hash = null;
+    if (c.fuente === undefined) c.fuente = c.mediaId ? 'nativa' : 'carpeta';
   });
   ordenarCanciones();
   let estado = null;
@@ -686,11 +755,7 @@ async function init() {
     cancionActualId = estado.ultimaCancion;
     indiceCola = cola.indexOf(cancionActualId);
     const c = cancionPorId(cancionActualId);
-    try {
-      if (audioURLActual) URL.revokeObjectURL(audioURLActual);
-      audioURLActual = URL.createObjectURL(c.blob);
-      audio.src = audioURLActual;
-    } catch (e) {}
+    prepararAudio(c);
   }
   renderTodo();
   actualizarReproductor();
@@ -701,10 +766,10 @@ window.Reproductor = {
   get canciones() { return canciones; },
   get playlists() { return playlists; },
   get cancionActualId() { return cancionActualId; },
-  reproducir, togglePlay, siguiente, anterior, renderTodo, importarArchivos, mostrarVista, actualizarApp, calcularHash
+  reproducir, togglePlay, siguiente, anterior, renderTodo, importarArchivos, mostrarVista, actualizarApp, calcularHash, escanearMusicaNativa, prepararAudio
 };
 init();
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !window.Capacitor) {
   window.addEventListener('load', () => {
     try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
   });
